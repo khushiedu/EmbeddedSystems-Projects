@@ -1,0 +1,118 @@
+#include <WiFiNINA.h>
+#include <PubSubClient.h>
+#include <BH1750.h>
+
+// WiFi settings
+const char* ssid = "S23";
+const char* password = "12345678";
+
+// MQTT broker settings
+const char* mqtt_server = "10.156.219.161";//ip address where MQTT broker is connected
+const int mqtt_port = 1883;
+const char* mqtt_topic = "terrarium/light";
+
+WiFiClient espClient;
+PubSubClient client(espClient);
+BH1750 lightMeter;
+
+// Connect to WiFi
+void connectWiFi()
+{
+  Serial.print("Connecting to WiFi: ");
+  Serial.println(ssid);
+  WiFi.begin(ssid, password);
+  int attempts = 0;
+
+  while (WiFi.status() != WL_CONNECTED && attempts < 10)
+  {
+    delay(500);
+    Serial.print(".");
+    attempts++;
+  }
+
+  if (WiFi.status() == WL_CONNECTED)
+  {
+    Serial.println();
+    Serial.println("WiFi status: CONNECTED");
+
+    Serial.print("IP address: ");
+    Serial.println(WiFi.localIP());
+  }
+  else
+  {
+    Serial.println();
+    Serial.println("WiFi status: NOT CONNECTED");
+  }
+}
+// Connect to MQTT
+void reconnectMQTT()
+{
+  while (!client.connected())
+  {
+    Serial.print("MQTT status: NOT CONNECTED - attempting to connect...");
+
+    if (client.connect("ArduinoNanoClient"))
+    {
+      Serial.println(" MQTT status: CONNECTED");
+    }
+    else
+    {
+      Serial.print(" failed, rc=");
+      Serial.print(client.state());
+      Serial.println("retrying in 2s");
+
+      delay(2000);
+    }
+  }
+}
+// Read the light level and publish it
+void sendLightReading()
+{
+  float lux = lightMeter.readLightLevel();
+  Serial.print("Lux: ");
+  Serial.println(lux);
+
+  String luxStr = String(lux, 2);
+
+  client.publish(mqtt_topic, luxStr.c_str());
+}
+// Check WiFi and MQTT connections
+void checkConnections()
+{
+  if (WiFi.status() != WL_CONNECTED)
+  {
+    Serial.println("WiFi status: NOT CONNECTED - reconnecting...");
+    connectWiFi();
+  }
+  if (!client.connected())
+  {
+    reconnectMQTT();
+  }
+}
+
+void setup()
+{
+  Serial.begin(9600);
+
+  while (!Serial)
+  {
+  }
+  Wire.begin();
+  lightMeter.begin();
+
+  connectWiFi();
+
+  client.setServer(mqtt_server, mqtt_port);
+}
+
+void loop()
+{
+  checkConnections();
+
+  client.loop();
+
+  sendLightReading();
+
+  delay(5000);
+}
+
