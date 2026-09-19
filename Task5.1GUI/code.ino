@@ -1,7 +1,7 @@
 import tkinter as tk
 from gpiozero import LED
 
-# Set up the three LEDs on their GPIO pins
+#three LEDs on their GPIO pins
 living_room_led = LED(17)
 bathroom_led = LED(22)
 closet_led = LED(27)
