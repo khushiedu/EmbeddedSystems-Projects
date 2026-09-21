@@ -5,11 +5,11 @@
 #define SECRET_PASS "khushi2006"
 #define FIREBASE_HOST "d-task-451ae-default-rtdb.firebaseio.com"
 
-const int LIVING_ROOM_PIN = 2;
-const int BATHROOM_PIN = 3;
-const int CLOSET_PIN = 4;
+const int livingroom = 2;
+const int bathroom = 3;
+const int closet = 4;
 
-const int CHECK_INTERVAL = 300; 
+const int check_interval = 300; 
 
 //global objects and state.
 WiFiSSLClient wifiClient;
@@ -81,13 +81,13 @@ void setLed(int pin, bool isOn, String stateName) {
 void toggleLed(String room) {
   if (room == "living room") {
     livingRoomOn = !livingRoomOn;
-    setLed(LIVING_ROOM_PIN, livingRoomOn, "livingRoom");
+    setLed(livingroom, livingRoomOn, "livingRoom");
   } else if (room == "bathroom") {
     bathroomOn = !bathroomOn;
-    setLed(BATHROOM_PIN, bathroomOn, "bathroom");
+    setLed(bathroom, bathroomOn, "bathroom");
   } else if (room == "closet") {
     closetOn = !closetOn;
-    setLed(CLOSET_PIN, closetOn, "closet");
+    setLed(closet, closetOn, "closet");
   } else {
     Serial.println("Unknown room, ignored: " + room);
   }
@@ -127,23 +127,22 @@ void handleCommand() {
 void setup() {
   Serial.begin(9600);
 
-  pinMode(LIVING_ROOM_PIN, OUTPUT);
-  pinMode(BATHROOM_PIN, OUTPUT);
-  pinMode(CLOSET_PIN, OUTPUT);
+  pinMode(livingroom, OUTPUT);
+  pinMode(bathroom, OUTPUT);
+  pinMode(closet, OUTPUT);
 
   http.connectionKeepAlive(); 
   connectWiFi();
 
   // Start with all LEDs off, and tell the database so
-  setLed(LIVING_ROOM_PIN, false, "livingRoom");
-  setLed(BATHROOM_PIN, false, "bathroom");
-  setLed(CLOSET_PIN, false, "closet");
+  setLed(livingroom, false, "livingRoom");
+  setLed(bathroom, false, "bathroom");
+  setLed(closet, false, "closet");
 }
-
 void loop() {
   if (WiFi.status() != WL_CONNECTED) {
     connectWiFi();
   }
  handleCommand();
-  delay(CHECK_INTERVAL);
+  delay(check_interval);
 }
