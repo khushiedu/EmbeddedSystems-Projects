@@ -7,7 +7,7 @@
     body { font-family: Arial, sans-serif; text-align: center; padding: 20px; }
     button { display: block; width: 100%; max-width: 300px; margin: 12px auto;
              padding: 18px; font-size: 20px; border: none; border-radius: 10px;
-             background: lightblue; cursor: pointer; }
+             background: lightblue; }
     button.on { background: yellow; }
   </style>
 </head>
@@ -31,12 +31,9 @@
       projectId: "d-task-451ae",
       appId: "1:400874743735:web:edaaa9817a5d914db8ea32"
     };
-
     const app = initializeApp(firebaseConfig);
     const db = getDatabase(app);
-
     const message = document.getElementById("message");
-
     // When a button is clicked, send its room name to the database
     document.querySelectorAll("button").forEach(function (button) {
       button.addEventListener("click", async function () {
