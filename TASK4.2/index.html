@@ -1,0 +1,75 @@
+<!DOCTYPE html>
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Linda's Home Lights</title>
+  <style>
+    body { font-family: Arial, sans-serif; text-align: center; padding: 20px; }
+    button { display: block; width: 100%; max-width: 300px; margin: 12px auto;
+             padding: 18px; font-size: 20px; border: none; border-radius: 10px;
+             background: lightblue; cursor: pointer; }
+    button.on { background: yellow; }
+  </style>
+</head>
+<body>
+  <h1>Linda's Home Lights</h1>
+
+  <button id="livingRoom" data-room="living room">Living Room</button>
+  <button id="bathroom" data-room="bathroom">Bathroom</button>
+  <button id="closet" data-room="closet">Closet</button>
+
+  <p id="message"></p>
+
+  <script type="module">
+    import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
+    import { getDatabase, ref, set, onValue } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-database.js";
+
+    const firebaseConfig = {
+      apiKey: "AIzaSyBjP5tWiBDXVjUEB5minlFithzxgxXlc5g",
+      authDomain: "d-task-451ae.firebaseapp.com",
+      databaseURL:"https://d-task-451ae-default-rtdb.firebaseio.com",
+      projectId: "d-task-451ae",
+      appId: "1:400874743735:web:edaaa9817a5d914db8ea32"
+    };
+
+    const app = initializeApp(firebaseConfig);
+    const db = getDatabase(app);
+
+    const message = document.getElementById("message");
+
+    // When a button is clicked, send its room name to the database
+    document.querySelectorAll("button").forEach(function (button) {
+      button.addEventListener("click", async function () {
+        try {
+          await set(ref(db, "command"), button.dataset.room);
+          message.textContent = "Sent: " + button.dataset.room;
+        } catch (error) {
+          message.textContent = "Could not send. Please try again.";
+        }
+      });
+    });
+
+    // When the Arduino reports a new LED state, update the buttons
+    onValue(ref(db, "state"), function (snapshot) {
+      const state = snapshot.val();
+      if (state === null) {
+        return;
+      }
+      showState("livingRoom", "Living Room", state.livingRoom);
+      showState("bathroom", "Bathroom", state.bathroom);
+      showState("closet", "Closet", state.closet);
+    });
+
+    function showState(id, name, isOn) {
+      const button = document.getElementById(id);
+      if (isOn === true) {
+        button.textContent = name + ": ON";
+        button.classList.add("on");
+      } else {
+        button.textContent = name + ": OFF";
+        button.classList.remove("on");
+      }
+    }
+  </script>
+</body>
+</html>
