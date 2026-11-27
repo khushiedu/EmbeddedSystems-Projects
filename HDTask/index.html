@@ -1,0 +1,782 @@
+
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>EcoTrace</title>
+
+<style>
+:root {
+  --bg:#E8EDE9;
+  --paper:#F8FAF8;
+  --ink:#17231E;
+  --mute:#5E6E67;
+  --line:#C9D3CD;
+  --blue:#2C6CB0;
+  --green:#5E8C2B;
+  --orange:#B96F0B;
+  --red:#B3342B;
+}
+
+* {
+  box-sizing:border-box;
+}
+
+body {
+  margin:0;
+  background:var(--bg);
+  color:var(--ink);
+  font:16px/1.5 system-ui,"Segoe UI",Roboto,sans-serif;
+}
+
+.wrap {
+  max-width:1080px;
+  margin:0 auto;
+  padding:24px 20px 56px;
+}
+
+header {
+  display:flex;
+  justify-content:space-between;
+  align-items:baseline;
+  margin-bottom:20px;
+}
+
+h1 {
+  font-size:22px;
+  margin:0;
+}
+
+h2 {
+  font-size:20px;
+  margin:0 0 8px;
+}
+
+h3 {
+  font-size:15px;
+  margin:0;
+}
+
+#conn {
+  font-size:14px;
+  color:var(--mute);
+}
+
+#conn i {
+  display:inline-block;
+  width:9px;
+  height:9px;
+  border-radius:50%;
+  background:var(--green);
+  margin-right:7px;
+}
+
+#conn.off i {
+  background:var(--orange);
+}
+
+.top {
+  display:grid;
+  grid-template-columns:minmax(0,1fr) minmax(0,1fr);
+  gap:24px;
+  align-items:start;
+}
+
+.panel {
+  background:var(--paper);
+  border:1px solid var(--line);
+  border-radius:10px;
+  padding:22px;
+  min-width:0;
+}
+
+.status {
+  border-left:5px solid var(--green);
+}
+
+.status.offline {
+  border-left-color:var(--red);
+}
+
+.status p {
+  color:var(--mute);
+  margin:4px 0;
+}
+
+.reads {
+  display:grid;
+  grid-template-columns:repeat(2,1fr);
+  gap:18px;
+  margin-top:20px;
+  border-top:1px solid var(--line);
+  padding-top:16px;
+}
+
+.reads span {
+  font-size:14px;
+  color:var(--mute);
+}
+
+.reads b {
+  display:block;
+  font-size:20px;
+  color:var(--ink);
+  font-weight:600;
+}
+
+.camera {
+  margin:0;
+}
+
+.camera-box {
+  aspect-ratio:16/9;
+  background:#D5DDD8;
+  border-radius:10px;
+  overflow:hidden;
+  display:grid;
+  place-items:center;
+  color:var(--mute);
+}
+
+.camera-box img {
+  width:100%;
+  height:100%;
+  object-fit:contain;
+  display:block;
+}
+
+.camera figcaption {
+  font-size:14px;
+  color:var(--mute);
+  margin-top:8px;
+}
+
+.section {
+  font-size:18px;
+  margin:32px 0 12px;
+}
+
+.cards {
+  display:grid;
+  grid-template-columns:repeat(auto-fit,minmax(190px,1fr));
+  gap:14px;
+}
+
+.card {
+  background:var(--paper);
+  border:1px solid var(--line);
+  border-left:5px solid var(--blue);
+  border-radius:10px;
+  padding:16px;
+}
+
+.card.green {
+  border-left-color:var(--green);
+}
+
+.card.orange {
+  border-left-color:var(--orange);
+}
+
+.card span {
+  font-size:14px;
+  color:var(--mute);
+}
+
+.card b {
+  display:block;
+  font-size:23px;
+  margin:4px 0;
+}
+
+.card small {
+  color:var(--mute);
+}
+
+.decision {
+  background:var(--paper);
+  border:1px solid var(--line);
+  border-radius:10px;
+  padding:20px;
+}
+
+.decision p {
+  margin:5px 0;
+  color:var(--mute);
+}
+
+.log {
+  list-style:none;
+  padding:0;
+  margin:0;
+}
+
+.log li {
+  display:grid;
+  grid-template-columns:155px 1fr;
+  gap:12px;
+  padding:12px 8px;
+  border-bottom:1px solid var(--line);
+}
+
+.log .time {
+  color:var(--mute);
+  font-size:14px;
+}
+
+.empty {
+  color:var(--mute);
+  padding:12px 0;
+}
+
+@media(max-width:750px) {
+  .top {
+    grid-template-columns:1fr;
+  }
+
+  .log li {
+    grid-template-columns:1fr;
+    gap:3px;
+  }
+}
+</style>
+</head>
+
+<body>
+
+<div class="wrap">
+
+<header>
+  <h1>EcoTrace</h1>
+  <div id="conn" class="off">
+    <i></i>
+    <span>Connecting...</span>
+  </div>
+</header>
+
+<div class="top">
+
+  <section class="panel status" id="status">
+
+    <h2 id="systemTitle">System starting</h2>
+    <p id="systemDetail">Waiting for sensor data.</p>
+
+    <div class="reads">
+
+      <span>
+        Weight
+        <b id="weight">--</b>
+      </span>
+
+      <span>
+        Metal sensor
+        <b id="metal">--</b>
+      </span>
+
+      <span>
+        Moisture
+        <b id="moisture">--</b>
+      </span>
+
+      <span>
+        Measurement
+        <b id="measuring">--</b>
+      </span>
+
+      <span>
+        Sorting request
+        <b id="sortRequest">--</b>
+      </span>
+
+      <span>
+        Load cell
+        <b id="loadCell">--</b>
+      </span>
+
+    </div>
+
+  </section>
+
+  <figure class="camera">
+
+    <div class="camera-box">
+
+      <img id="cameraImage" alt="Live EcoTrace camera" hidden>
+
+      <span id="noImage">Waiting for camera image...</span>
+
+    </div>
+
+    <figcaption id="cameraCaption">
+      Camera has not started.
+    </figcaption>
+
+  </figure>
+
+</div>
+
+
+<h2 class="section">Camera classification</h2>
+
+<div class="cards">
+
+  <div class="card">
+    <span>Detected material</span>
+    <b id="prediction">Waiting</b>
+    <small>Current camera prediction</small>
+  </div>
+
+  <div class="card">
+    <span>Confidence</span>
+    <b id="confidence">0%</b>
+    <small>Model prediction confidence</small>
+  </div>
+
+  <div class="card green">
+    <span>Inference time</span>
+    <b id="inference">0 ms</b>
+    <small>Time taken for classification</small>
+  </div>
+
+  <div class="card orange">
+    <span>Frame confirmation</span>
+    <b id="frames">0 / 7</b>
+    <small>Frames collected for confirmation</small>
+  </div>
+
+</div>
+
+
+<!-- Environmental impact -->
+
+<h2 class="section">Environmental Impact</h2>
+
+<div class="cards">
+
+  <div class="card green">
+    <span>Lifetime CO₂e avoided</span>
+    <b id="totalCo2e">0.000 kg</b>
+    <small>Estimated emissions avoided</small>
+  </div>
+
+  <div class="card green">
+    <span>Total waste diverted</span>
+    <b id="totalDiverted">0.000 kg</b>
+    <small>Recyclable and organic waste</small>
+  </div>
+
+  <div class="card">
+    <span>Recyclable material</span>
+    <b id="recyclableWeight">0.000 kg</b>
+    <small>Lifetime collected weight</small>
+  </div>
+
+  <div class="card orange">
+    <span>Organic material</span>
+    <b id="organicWeight">0.000 kg</b>
+    <small>Lifetime collected weight</small>
+  </div>
+
+</div>
+
+
+<h2 class="section">Today's Environmental Impact</h2>
+
+<div class="cards">
+
+  <div class="card green">
+    <span>Today's CO₂e avoided</span>
+    <b id="dailyCo2e">0.000 kg</b>
+    <small>Estimated emissions avoided today</small>
+  </div>
+
+  <div class="card">
+    <span>Today's waste diverted</span>
+    <b id="dailyDiverted">0.000 kg</b>
+    <small>Total recyclable and organic waste</small>
+  </div>
+
+  <div class="card">
+    <span>Today's sorting decisions</span>
+    <b id="dailyTotal">0</b>
+    <small>Successfully sent commands</small>
+  </div>
+
+</div>
+
+
+<h2 class="section">Latest sorting decision</h2>
+
+<section class="decision">
+
+  <h2 id="decisionTitle">Waiting</h2>
+
+  <p id="decisionPrediction">Prediction: Waiting</p>
+
+  <p id="decisionConfidence">Confidence: 0%</p>
+
+  <p id="decisionReason">Reason: System starting</p>
+
+  <p id="decisionSent">Command status: Waiting</p>
+
+  <p id="decisionTime">Time: --</p>
+
+</section>
+
+
+<h2 class="section">Recent sorted items</h2>
+
+<ol class="log" id="history">
+
+  <li class="empty">No sorting records yet.</li>
+
+</ol>
+
+</div>
+
+
+<script>
+
+const $ = id => document.getElementById(id);
+
+
+function showValue(value) {
+  return value === undefined || value === null ? "--" : value;
+}
+
+
+function setConnection(online) {
+
+  $("conn").className = online ? "" : "off";
+
+  $("conn").lastElementChild.textContent =
+    online ? "Live" : "Connection lost, retrying";
+
+}
+
+
+function updateSensors(data, online) {
+
+  if (!online || !data) {
+
+    $("weight").textContent = "--";
+    $("metal").textContent = "--";
+    $("moisture").textContent = "--";
+    $("measuring").textContent = "--";
+    $("sortRequest").textContent = "--";
+    $("loadCell").textContent = "--";
+
+    $("systemTitle").textContent = "Arduino offline";
+    $("systemDetail").textContent = "Waiting for sensor connection.";
+
+    $("status").classList.add("offline");
+
+    return;
+  }
+
+  $("status").classList.remove("offline");
+
+  $("systemTitle").textContent = "System connected";
+
+  $("systemDetail").textContent =
+    data.measuring
+      ? "Measurement in progress."
+      : data.sort_request
+        ? "Sorting request received."
+        : "Waiting for an item.";
+
+  $("weight").textContent =
+    showValue(data.weight) + " g";
+
+  $("metal").textContent =
+    data.metal ? "Metal found" : "None";
+
+  $("moisture").textContent =
+    showValue(data.moisture) + "%";
+
+  $("measuring").textContent =
+    data.measuring ? "Active" : "Inactive";
+
+  $("sortRequest").textContent =
+    data.sort_request ? "Received" : "Waiting";
+
+  $("loadCell").textContent =
+    data.hx_fault ? "Fault" : "Ready";
+
+}
+
+
+function updateCamera(data) {
+
+  if (!data) return;
+
+  $("prediction").textContent =
+    showValue(data.prediction);
+
+  $("confidence").textContent =
+    Math.round((data.confidence || 0) * 100) + "%";
+
+  $("inference").textContent =
+    (data.inference_ms || 0).toFixed(1) + " ms";
+
+  $("frames").textContent =
+    showValue(data.frames) + " / " +
+    showValue(data.required_frames);
+
+  $("cameraCaption").textContent =
+    "Frame confirmation: " +
+    showValue(data.frames) + " / " +
+    showValue(data.required_frames) +
+    " | Inference: " +
+    (data.inference_ms || 0).toFixed(1) +
+    " ms";
+
+}
+
+
+function updateImage(version) {
+
+  const img = $("cameraImage");
+
+  img.onload = () => {
+    img.hidden = false;
+    $("noImage").hidden = true;
+  };
+
+  img.onerror = () => {
+    img.hidden = true;
+    $("noImage").hidden = false;
+    $("noImage").textContent = "Waiting for camera image...";
+  };
+
+  img.src = "/frame.jpg?v=" + version;
+
+}
+
+
+function updateDecision(data) {
+
+  if (!data) return;
+
+  $("decisionTitle").textContent =
+    showValue(data.action);
+
+  $("decisionPrediction").textContent =
+    "Prediction: " + showValue(data.prediction);
+
+  $("decisionConfidence").textContent =
+    "Confidence: " +
+    Math.round((data.confidence || 0) * 100) + "%";
+
+  $("decisionReason").textContent =
+    "Reason: " + showValue(data.reason);
+
+  $("decisionSent").textContent =
+    "Command status: " +
+    (data.sent ? "Sent to Arduino" : "Not sent");
+
+  $("decisionTime").textContent =
+    "Time: " + showValue(data.time);
+
+}
+
+
+function render(data) {
+
+  if (!data) return;
+
+  const online = data.sensor_online;
+
+  setConnection(true);
+
+  updateSensors(data.sensors, online);
+
+  updateCamera(data.camera);
+
+  updateDecision(data.decision);
+
+  if (data.version !== undefined) {
+    updateImage(data.version);
+  }
+
+}
+
+
+// Environmental impact updates
+
+async function loadSummary() {
+
+  try {
+
+    const response = await fetch("/api/summary");
+
+    if (!response.ok) {
+      throw new Error("Summary request failed");
+    }
+
+    const data = await response.json();
+
+    const lifetime = data.lifetime;
+    const daily = data.daily;
+
+    if (!lifetime || !daily) {
+      throw new Error("Invalid summary data");
+    }
+
+    $("totalCo2e").textContent =
+      Number(lifetime.co2e || 0).toFixed(3) + " kg";
+
+    $("totalDiverted").textContent =
+      Number(lifetime.diverted_kg || 0).toFixed(3) + " kg";
+
+    $("recyclableWeight").textContent =
+      Number(lifetime.recyclable_kg || 0).toFixed(3) + " kg";
+
+    $("organicWeight").textContent =
+      Number(lifetime.organic_kg || 0).toFixed(3) + " kg";
+
+    $("dailyCo2e").textContent =
+      Number(daily.co2e || 0).toFixed(3) + " kg";
+
+    $("dailyDiverted").textContent =
+      Number(daily.diverted_kg || 0).toFixed(3) + " kg";
+
+    $("dailyTotal").textContent =
+      Number(daily.total || 0);
+
+  } catch (error) {
+
+    console.log("Environmental impact error:", error);
+
+  }
+
+}
+
+
+async function loadHistory() {
+
+  try {
+
+    const response = await fetch("/api/history");
+
+    if (!response.ok) {
+      throw new Error("History request failed");
+    }
+
+    const records = await response.json();
+
+    const list = $("history");
+
+    list.replaceChildren();
+
+    if (!records.length) {
+
+      const item = document.createElement("li");
+
+      item.className = "empty";
+      item.textContent = "No sorting records yet.";
+
+      list.append(item);
+
+      return;
+    }
+
+    records.forEach(record => {
+
+      const item = document.createElement("li");
+
+      const time = document.createElement("span");
+      time.className = "time";
+      time.textContent = record.timestamp || "--";
+
+      const details = document.createElement("span");
+
+      details.textContent =
+        record.prediction +
+        " | " +
+        record.weight +
+        " g | " +
+        record.action +
+        " | " +
+        record.reason;
+
+      item.append(time, details);
+
+      list.append(item);
+
+    });
+
+  } catch (error) {
+
+    console.log("History error:", error);
+
+  }
+
+}
+
+
+// Initial dashboard data
+
+async function loadInitialData() {
+
+  try {
+
+    const response = await fetch("/api/data");
+
+    if (!response.ok) {
+      throw new Error("Dashboard data unavailable");
+    }
+
+    const data = await response.json();
+
+    render(data);
+
+  } catch (error) {
+
+    console.log("Initial data error:", error);
+
+  }
+
+}
+
+
+// Live dashboard updates
+
+const events = new EventSource("/stream");
+
+events.onmessage = event => {
+
+  try {
+
+    const data = JSON.parse(event.data);
+
+    render(data);
+
+  } catch (error) {
+
+    console.log("Dashboard update error:", error);
+
+  }
+
+};
+
+
+events.onerror = () => {
+
+  setConnection(false);
+
+};
+
+
+loadInitialData();
+loadHistory();
+loadSummary();
+
+setInterval(loadHistory, 5000);
+setInterval(loadSummary, 5000);
+
+</script>
+
+</body>
+</html>
