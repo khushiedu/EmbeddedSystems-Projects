@@ -1,762 +1,1016 @@
 
-#include <Wire.h>
 #include <Servo.h>
 #include "HX711.h"
 #include <FlashStorage.h>
 #include <math.h>
 #include <stdlib.h>
-#include <string.h>
 
-// ================= PIN CONNECTIONS =================
+//pin connections
+const int metalpin = 2;
+const int startbuttonpin = 3;
 
-const int metalPin = 2;
-const int rejectedServoPin = 3;
-const int hx711DT = 4;
-const int hx711SCK = 5;
-const int startButtonPin = 8;
-const int sortingButtonPin = 7;
+const int hx711dt = 7;
+const int hx711sck = 8;
 
-const int redPin = 9;
-const int greenPin = 10;
-const int bluePin = 11;
+const int redpin = 9;
+const int greenpin = 10;
+const int bluepin = 11;
 
-const int recyclableServoPin = 12;
-const int moisturePin = A1;
+const int rejectedservopin = 13;
+const int recyclableservopin = 12;
 
+const int moisturepin = A2;
 
-// ================= I2C SETTINGS =================
+//nano pi connections
+const int bletimeout = 5000;
+const int bleinterval = 100;
+const int decisiontimeout = 5000;
+const int pirequired = 1;
 
-const int arduinoAddress = 8;
+BLEService ecotraceService(
+  "19B10000-E8F2-537E-4F6C-D104768A1214"
+);
 
-const unsigned long i2cTimeout = 5000;
-const unsigned long sortingTimeout = 5000;
+BLECharacteristic commandCharacteristic(
+  "19B10001-E8F2-537E-4F6C-D104768A1214",
+  BLEWrite,
+  3
+);
 
+BLECharacteristic statusCharacteristic(
+  "19B10002-E8F2-537E-4F6C-D104768A1214",
+  BLENotify,
+  9
+);
 
-// ================= SENSOR CALIBRATION =================
+// ================= MOISTURE CALIBRATION =================
 
-const int dryValue = 1023;
-const int wetValue = 0;
+const int dryvalue = 2540;
+const int wetvalue = 1440;
+const int moisturemin = 300;
+const int moisturemax = 4095;
 
-const float maximumWeight = 5000.0;
+// ================= VIDEO DEMONSTRATION MODE =================
 
+const int demomode = 1;
 
-// ================= TIMING =================
+const float demoweights[] = {15.0, 165.0, 163.0, 10.0};
+const int demoweightcount = 4;
 
-const unsigned long servoTime = 1200;
-const unsigned long calibrationTimeout = 30000;
+const char *demoproductnames[] = {
+  "Product 1",
+  "Product 2",
+  "Organic product",
+  "Recyclable product"
+};
 
-const unsigned long sensorInterval = 100;
-const unsigned long displayInterval = 2000;
-const unsigned long debounceDelay = 50;
-const unsigned long ledDebugInterval = 3000;
+const float demovariation[] = {
+  -1.3, 0.7, 1.5, -0.6, 0.3,
+  -1.0, 1.2, -0.4, 0.9, -1.5,
+  0.5, 1.4, -0.8, 0.2, -0.2
+};
 
+const int demovariationcount = 15;
+
+int demostage = 0;
+int demoreadingindex = 0;
+
+float currentdemoweight = 0.0;
+
+// ================= WEIGHT SETTINGS =================
+
+const int maximumweight = 5000;
+const int minweight = 3;
+const int stabilitylimit = 20;
+const int verifyexit = 1;
+
+// ================= TIMING SETTINGS =================
+
+const int settletime = 800;
+const int measuretime = 2500;
+const int flaptime = 1200;
+const int exitwait = 1000;
+const int clearholdtime = 1000;
+const int sensorinterval = 50;
+const int displayinterval = 5000;
+const int debouncedelay = 50;
+const int calibrationtimeout = 30000;
 
 // ================= SERVO ANGLES =================
 
-const int recyclableClosedAngle = 180;
-const int rejectedClosedAngle = 180;
+const int recyclableclosedangle = 0;
+const int rejectedclosedangle = 180;
 
-const int recyclableOpenAngle = 0;
-const int rejectedOpenAngle = 90;
+const int recyclableopenangle = 180;
+const int rejectedopenangle = 0;
 
+// ================= SYSTEM STATES =================
+
+const int stateidle = 0;
+const int statemeasuring = 1;
+const int statewaiting = 2;
+const int statesorting = 3;
+const int statemanual = 4;
+
+const char *statenames[] = {
+  "idle",
+  "measuring",
+  "waiting for pi",
+  "sorting",
+  "manual check"
+};
+
+int state = stateidle;
+
+unsigned long statestart = 0;
+
+// ================= ERROR CODES =================
+
+const int errhx711 = 1;
+const int errcalibration = 2;
+const int errpi = 4;
+const int errmoisture = 8;
 
 // ================= OBJECTS =================
 
-Servo recyclableServo;
-Servo rejectedServo;
+Servo recyclableservo;
+Servo rejectedservo;
 
 HX711 scale;
 
-
 // ================= CALIBRATION STORAGE =================
 
-struct CalibrationData {
+struct calibrationdata {
   uint32_t magic;
   float factor;
 };
 
-FlashStorage(calibrationStorage, CalibrationData);
+FlashStorage(calibrationstorage, calibrationdata);
 
-const uint32_t calibrationMagic = 0xEC071ACE;
+const uint32_t calibrationmagic = 0xEC071ACE;
 
-float calibrationFactor = 1.0;
-bool weightCalibrated = false;
+float calibrationfactor = 1.0;
 
+int weightcalibrated = 0;
 
-// ================= SENSOR VARIABLES =================
+// ================= SENSOR READINGS =================
 
-bool metalDetected = false;
+int metalnow = 0;
 
-int weightGrams = 0;
-int moisturePercentage = 0;
-int moistureRawValue = 0;
+float weightnow = 0.0;
 
-bool hx711Ready = false;
+int moisturenow = 0;
+int moistureraw = 0;
 
+int moisturefault = 0;
+int hx711ok = 0;
 
-// ================= COMMUNICATION ERRORS =================
+unsigned long lasthxready = 0;
 
-bool i2cFault = true;
-bool sortingTimeoutFault = false;
+// ================= VALUES SENT TO RASPBERRY PI =================
 
+int sendmetal = 0;
+int sendweight = 0;
+int sendmoisture = 0;
 
-// ================= SYSTEM VARIABLES =================
+// ================= MEASUREMENT VALUES =================
 
-bool measuring = false;
-bool sortingRequest = false;
-bool commandReceived = false;
+int metalcount = 0;
+int metaltotal = 0;
 
-int receivedCommand = 0;
+int moisturesum = 0;
+int moisturecount = 0;
 
-unsigned long sortingRequestTime = 0;
-unsigned long lastI2CRequest = 0;
-unsigned long lastSensorRead = 0;
-unsigned long lastDisplayTime = 0;
-unsigned long lastLEDStatusTime = 0;
+float weightsum = 0.0;
 
+int weightcount = 0;
 
-// ================= BUTTON DEBOUNCING =================
+float weightmin = 0.0;
+float weightmax = 0.0;
 
-bool lastStartReading = HIGH;
-bool lastSortingReading = HIGH;
+// ================= BLE VARIABLES =================
 
-bool stableStartButton = HIGH;
-bool stableSortingButton = HIGH;
+int commandreceived = 0;
+int receivedcommand = 0;
+int blewasconnected = 0;
 
-unsigned long lastStartDebounceTime = 0;
-unsigned long lastSortingDebounceTime = 0;
+unsigned long lastblecontact = 0;
+unsigned long lastbleupdate = 0;
 
+// ================= SORTING VARIABLES =================
 
-// ================= SERVO VARIABLES =================
+int flapsopen = 0;
 
-bool servoMoving = false;
-unsigned long servoStartTime = 0;
+int lasterrors = -1;
 
-bool sortingLedActive = false;
-unsigned long sortingLedStartTime = 0;
+unsigned long clearstart = 0;
+unsigned long lastsensorread = 0;
+unsigned long lastdisplay = 0;
 
+// ================= BUTTON VARIABLES =================
 
-// ================= I2C VARIABLES =================
+int lastreading = HIGH;
+int stablebutton = HIGH;
 
-byte statusPacket[9];
+unsigned long lastdebounce = 0;
 
+// ================= STATE MANAGEMENT =================
 
-// ================= LED VARIABLES =================
-
-bool redState = false;
-bool greenState = false;
-bool blueState = false;
-
-uint16_t lastReportedErrors = 65535;
-
-
-// ==================================================
-// ERROR HANDLING
-// ==================================================
-
-bool anyError() {
-
-  return i2cFault ||
-         sortingTimeoutFault;
+void changestate(int newstate) {
+  state = newstate;
+  statestart = millis();
+  clearstart = 0;
 }
 
+int blefault() {
+  return (millis() - lastblecontact > bletimeout) ? 1 : 0;
+}
 
-uint16_t getErrorState() {
+// ================= ERROR MANAGEMENT =================
 
-  uint16_t errors = 0;
+int geterrors() {
 
-  if (i2cFault) errors |= 8;
-  if (sortingTimeoutFault) errors |= 32;
+  int errors = 0;
+
+  if (!demomode) {
+    if (!hx711ok) errors |= errhx711;
+    if (!weightcalibrated) errors |= errcalibration;
+  }
+
+  if (pirequired && blefault()) {
+    errors |= errpi;
+  }
+
+  if (moisturefault) {
+    errors |= errmoisture;
+  }
 
   return errors;
 }
 
+void printerrorlist(int errors) {
 
-void reportErrors() {
-
-  uint16_t currentErrors = getErrorState();
-
-  if (currentErrors == lastReportedErrors) return;
-
-  lastReportedErrors = currentErrors;
-
-  if (currentErrors == 0) {
-    Serial.println("All errors cleared.");
-    return;
+  if (errors & errhx711) {
+    Serial.println("ERROR: load cell (HX711) not responding");
   }
 
-  Serial.println();
-  Serial.println("ERRORS DETECTED:");
+  if (errors & errcalibration) {
+    Serial.println("ERROR: load cell not calibrated");
+  }
 
-  if (i2cFault)
-    Serial.println("ERROR: Raspberry Pi I2C communication lost.");
+  if (errors & errpi) {
+    Serial.println("ERROR: raspberry pi BLE communication lost");
+  }
 
-  if (sortingTimeoutFault)
-    Serial.println("ERROR: Sorting decision timed out.");
-
-  Serial.println();
+  if (errors & errmoisture) {
+    Serial.println("ERROR: moisture sensor reading out of range");
+  }
 }
 
+void reporterrors() {
 
-// ==================================================
-// RGB LED
-// ==================================================
+  int errors = geterrors();
 
-void updateLED() {
+  if (errors == lasterrors) return;
 
-  redState = false;
-  greenState = false;
-  blueState = false;
+  lasterrors = errors;
 
-  // Turn off the sorting LED after 1.2 seconds.
-
-  if (sortingLedActive &&
-      millis() - sortingLedStartTime >= servoTime) {
-
-    sortingLedActive = false;
+  if (errors == 0) {
+    Serial.println("all errors cleared");
+  } else {
+    Serial.println();
+    printerrorlist(errors);
   }
-
-  // BLUE: Item detection is active.
-
-  if (measuring) {
-
-    blueState = true;
-  }
-
-  // GREEN: Sorting has been requested or is being performed.
-
-  else if (sortingRequest || sortingLedActive) {
-
-    greenState = true;
-  }
-
-  // IDLE: All LEDs remain OFF.
-
-  digitalWrite(redPin, redState ? LOW : HIGH);
-  digitalWrite(greenPin, greenState ? LOW : HIGH);
-  digitalWrite(bluePin, blueState ? LOW : HIGH);
 }
 
+// ================= RGB LED CONTROL =================
 
-// ==================================================
-// LED DIAGNOSTICS
-// ==================================================
+void setled(int r, int g, int b) {
 
-void displayLEDStatus() {
-
-  if (millis() - lastLEDStatusTime < ledDebugInterval) {
-    return;
-  }
-
-  lastLEDStatusTime = millis();
-
-  Serial.println();
-  Serial.println("========== LED DIAGNOSTICS ==========");
-
-  Serial.print("Measurement Active: ");
-  Serial.println(measuring);
-
-  Serial.print("Sorting Request Active: ");
-  Serial.println(sortingRequest);
-
-  Serial.println("LED OUTPUT:");
-
-  Serial.print("Red: ");
-  Serial.println(redState ? "ON" : "OFF");
-
-  Serial.print("Green: ");
-  Serial.println(greenState ? "ON" : "OFF");
-
-  Serial.print("Blue: ");
-  Serial.println(blueState ? "ON" : "OFF");
-
-  Serial.println("=====================================");
+  digitalWrite(redpin, r ? LOW : HIGH);
+  digitalWrite(greenpin, g ? LOW : HIGH);
+  digitalWrite(bluepin, b ? LOW : HIGH);
 }
 
+void updateled() {
 
-// ==================================================
-// LOAD CELL CALIBRATION STORAGE
-// UNCHANGED
-// ==================================================
+  if (geterrors() != 0) {
+    setled(1, 0, 0);
+  }
 
-void loadCalibration() {
+  else if (state == statemeasuring ||
+           state == statewaiting) {
+    setled(0, 0, 1);
+  }
 
-  CalibrationData savedData = calibrationStorage.read();
+  else if (state == statesorting) {
+    setled(0, 1, 0);
+  }
 
-  if (savedData.magic == calibrationMagic &&
-      isfinite(savedData.factor) &&
-      savedData.factor != 0) {
+  else if (state == statemanual) {
+    setled(1, 0, 1);
+  }
 
-    calibrationFactor = savedData.factor;
+  else {
+    setled(0, 0, 0);
+  }
+}
 
-    scale.set_scale(calibrationFactor);
+// ================= SERVO CONTROL =================
+
+void closeflaps() {
+
+  recyclableservo.write(recyclableclosedangle);
+  rejectedservo.write(rejectedclosedangle);
+
+  flapsopen = 0;
+}
+
+// ================= LOAD CELL CALIBRATION =================
+
+void loadcalibration() {
+
+  calibrationdata saveddata = calibrationstorage.read();
+
+  if (saveddata.magic == calibrationmagic &&
+      isfinite(saveddata.factor) &&
+      saveddata.factor != 0) {
+
+    calibrationfactor = saveddata.factor;
+
+    scale.set_scale(calibrationfactor);
 
     if (scale.wait_ready_timeout(1000)) {
 
       scale.tare();
 
-      weightCalibrated = true;
+      weightcalibrated = 1;
 
-      Serial.println("Saved calibration loaded.");
+      Serial.print("saved calibration loaded, factor: ");
+      Serial.println(calibrationfactor);
 
-      Serial.print("Calibration factor: ");
-      Serial.println(calibrationFactor);
+    } else {
+
+      Serial.println("saved calibration found but hx711 is not responding");
     }
 
-    else {
+  } else {
 
-      weightCalibrated = false;
-
-      Serial.println("Saved calibration found, but HX711 is unavailable.");
-    }
-  }
-
-  else {
-
-    weightCalibrated = false;
-
-    Serial.println("No saved calibration found.");
+    Serial.println("no saved calibration, type c to calibrate");
   }
 }
 
+int readserialline(char *input, int inputsize) {
 
-// ==================================================
-// SERIAL INPUT FOR CALIBRATION
-// UNCHANGED
-// ==================================================
-
-bool readSerialLine(char *input, int inputSize) {
-
-  unsigned long startTime = millis();
+  unsigned long starttime = millis();
 
   int position = 0;
 
-  while (millis() - startTime < calibrationTimeout) {
+  while (millis() - starttime < calibrationtimeout) {
 
     while (Serial.available()) {
 
       char character = Serial.read();
 
-      if (character == 'X' || character == 'x') {
-        return false;
+      if (character == 'x' || character == 'X') {
+        return 0;
       }
 
-      if (character == 'W' || character == 'w') {
+      if (character == 'w' || character == 'W' ||
+          character == '\n' || character == '\r') {
 
         if (position > 0) {
-
           input[position] = '\0';
-
-          return true;
+          return 1;
         }
-      }
 
-      else if (character == '\n' || character == '\r') {
+      } else if (position < inputsize - 1) {
 
-        if (position > 0) {
-
-          input[position] = '\0';
-
-          return true;
-        }
-      }
-
-      else if (position < inputSize - 1) {
-
-        input[position] = character;
-        position++;
+        input[position++] = character;
       }
     }
   }
 
-  input[position] = '\0';
-
-  return false;
+  return 0;
 }
 
-
-// ==================================================
-// LOAD CELL CALIBRATION
-// UNCHANGED
-// ==================================================
-
-void calibrateScale() {
+void calibratescale() {
 
   Serial.println();
-  Serial.println("================================");
-  Serial.println("STARTING LOAD CELL CALIBRATION");
-  Serial.println("================================");
+  Serial.println("starting load cell calibration");
 
-  Serial.println("Keep the load cell EMPTY.");
-  Serial.println("Automatic tare starts in 2 seconds.");
+  Serial.println("keep the load cell EMPTY, taring in 2 seconds");
 
   delay(2000);
 
   if (!scale.wait_ready_timeout(2000)) {
-
-    Serial.println("HX711 is not responding.");
-    Serial.println("Check DT, SCK, VCC and GND.");
-
+    Serial.println("hx711 not responding");
     return;
   }
 
   scale.tare(10);
 
-  delay(500);
-
-  Serial.println("Empty scale tare completed.");
-
-  Serial.println();
-  Serial.println("Place a known weight on the load cell.");
-  Serial.println("Enter its weight in grams.");
-  Serial.println("Example: 500");
-  Serial.println("Press ENTER or type W after the number.");
-  Serial.println("Press X to cancel.");
+  Serial.println("tare done");
+  Serial.println("put a known weight on the load cell");
+  Serial.println("enter its weight in grams");
+  Serial.println("type x to cancel");
 
   char input[20];
 
-  if (!readSerialLine(input, sizeof(input))) {
-
-    Serial.println("Calibration cancelled or timed out.");
-
+  if (!readserialline(input, sizeof(input))) {
+    Serial.println("cancelled or timed out");
     return;
   }
 
-  char *endPointer;
+  char *endpointer;
 
-  float knownWeight = strtof(input, &endPointer);
+  float knownweight = strtof(input, &endpointer);
 
-  if (endPointer == input ||
-      *endPointer != '\0' ||
-      !isfinite(knownWeight) ||
-      knownWeight <= 0 ||
-      knownWeight > maximumWeight) {
+  if (endpointer == input ||
+      *endpointer != '\0' ||
+      !isfinite(knownweight) ||
+      knownweight <= 0 ||
+      knownweight > maximumweight) {
 
-    Serial.println("Invalid calibration weight.");
-
+    Serial.println("invalid weight");
     return;
   }
-
-  Serial.print("Entered weight: ");
-  Serial.print(knownWeight);
-  Serial.println(" grams");
-
-  Serial.println("Waiting for weight reading...");
 
   delay(1500);
 
   if (!scale.wait_ready_timeout(2000)) {
-
-    Serial.println("HX711 is not responding.");
-
+    Serial.println("hx711 not responding");
     return;
   }
 
-  float measuredValue = scale.get_value(20);
+  float measuredvalue = scale.get_value(20);
 
-  Serial.print("Raw measured value: ");
-  Serial.println(measuredValue);
+  if (!isfinite(measuredvalue) ||
+      fabs(measuredvalue) < 1.0) {
 
-  if (!isfinite(measuredValue) ||
-      fabs(measuredValue) < 1.0) {
-
-    Serial.println("Calibration failed.");
-    Serial.println("No valid weight change detected.");
-
+    Serial.println("calibration failed, no weight change detected");
     return;
   }
 
-  calibrationFactor = measuredValue / knownWeight;
+  calibrationfactor = measuredvalue / knownweight;
 
-  if (!isfinite(calibrationFactor) ||
-      calibrationFactor == 0) {
+  if (!isfinite(calibrationfactor) ||
+      calibrationfactor == 0) {
 
-    Serial.println("Invalid calibration factor.");
-
+    Serial.println("invalid calibration factor");
     return;
   }
 
-  Serial.print("Calculated calibration factor: ");
-  Serial.println(calibrationFactor, 6);
+  scale.set_scale(calibrationfactor);
 
-  scale.set_scale(calibrationFactor);
+  float verification = scale.get_units(10);
 
-  float verificationWeight = scale.get_units(10);
+  Serial.print("verification weight: ");
+  Serial.print(verification, 1);
+  Serial.println(" g");
 
-  Serial.print("Verification weight: ");
-  Serial.print(verificationWeight);
-  Serial.println(" grams");
-
-  if (!isfinite(verificationWeight)) {
-
-    Serial.println("Calibration verification failed.");
-
+  if (!isfinite(verification)) {
+    Serial.println("verification failed");
     return;
   }
 
-  CalibrationData newData;
+  calibrationdata newdata;
 
-  newData.magic = calibrationMagic;
-  newData.factor = calibrationFactor;
+  newdata.magic = calibrationmagic;
+  newdata.factor = calibrationfactor;
 
-  calibrationStorage.write(newData);
+  calibrationstorage.write(newdata);
+
+  weightcalibrated = 1;
+
+  Serial.println("calibration saved");
+
+  delay(5000);
 
   scale.tare(10);
 
-  weightCalibrated = true;
-
-  Serial.println();
-  Serial.println("CALIBRATION COMPLETED SUCCESSFULLY.");
-
-  Serial.print("Calibration status: ");
-  Serial.println(weightCalibrated ? "TRUE" : "FALSE");
-
-  Serial.println("Calibration saved permanently.");
-
-  Serial.print("Calibration factor: ");
-  Serial.println(calibrationFactor, 6);
-
-  Serial.println("Load cell is ready.");
+  Serial.println("load cell is ready");
 }
 
+// ================= SENSOR READINGS =================
 
-// ==================================================
-// SENSOR READING
-// ==================================================
+void readsensors() {
 
-void readSensors() {
+  if (millis() - lastsensorread < sensorinterval) return;
 
-  metalDetected = digitalRead(metalPin) == LOW;
+  lastsensorread = millis();
 
-  moistureRawValue = analogRead(moisturePin);
+  metalnow = (digitalRead(metalpin) == LOW) ? 1 : 0;
 
-  moisturePercentage = map(
-    moistureRawValue,
-    dryValue,
-    wetValue,
-    0,
-    100
-  );
+  moistureraw = analogRead(moisturepin);
 
-  moisturePercentage = constrain(
-    moisturePercentage,
-    0,
-    100
-  );
+  moisturefault =
+    (moistureraw < moisturemin ||
+     moistureraw > moisturemax) ? 1 : 0;
 
-  hx711Ready = scale.wait_ready_timeout(100);
+  moisturenow = map(moistureraw, dryvalue, wetvalue, 0, 100);
 
-  if (!hx711Ready) {
+  moisturenow = constrain(moisturenow, 0, 100);
 
-    weightGrams = 0;
+  int newweight = 0;
 
-    return;
-  }
+  if (demomode) {
 
-  if (!weightCalibrated) {
+    if (state == statemeasuring ||
+        state == statewaiting ||
+        state == statesorting) {
 
-    weightGrams = 0;
+      float variation =
+        demovariation[demoreadingindex % demovariationcount];
 
-    return;
-  }
+      weightnow = currentdemoweight + variation;
 
-  float measuredWeight = scale.get_units(3);
+      demoreadingindex++;
 
-  if (!isfinite(measuredWeight) ||
-      measuredWeight < -50 ||
-      measuredWeight > maximumWeight) {
+      newweight = 1;
 
-    weightGrams = 0;
-  }
+    } else {
 
-  else {
-
-    if (measuredWeight < 0) {
-      measuredWeight = 0;
+      weightnow = 0.0;
     }
 
-    weightGrams = (int) measuredWeight;
+    hx711ok = 1;
+    weightcalibrated = 1;
+
+  } else {
+
+    if (scale.is_ready()) {
+
+      lasthxready = millis();
+
+      if (weightcalibrated) {
+
+        float reading = scale.get_units(1);
+
+        if (isfinite(reading)) {
+
+          weightnow = reading;
+
+          if (weightnow < 0) {
+            weightnow = 0;
+          }
+
+          newweight = 1;
+        }
+      }
+    }
+
+    hx711ok = (millis() - lasthxready < 1000) ? 1 : 0;
+  }
+
+  if (state == statemeasuring &&
+      millis() - statestart >= settletime) {
+
+    metaltotal++;
+
+    if (metalnow) {
+      metalcount++;
+    }
+
+    moisturesum += moisturenow;
+    moisturecount++;
+
+    if (newweight) {
+
+      weightsum += weightnow;
+      weightcount++;
+
+      if (weightnow < weightmin) {
+        weightmin = weightnow;
+      }
+
+      if (weightnow > weightmax) {
+        weightmax = weightnow;
+      }
+    }
+  }
+
+  if (state == stateidle) {
+
+    sendmetal = metalnow;
+
+    sendweight = (int)round(weightnow);
+
+    sendmoisture = moisturenow;
   }
 }
 
+// ================= START MEASUREMENT =================
 
-// ==================================================
-// DISPLAY SENSOR READINGS
-// ==================================================
+void startmeasuring() {
 
-void displaySensorReadings() {
+  if (state != stateidle &&
+      state != statemanual) {
 
-  Serial.println();
-  Serial.println("========== ECOTRACE SENSOR READINGS ==========");
+    Serial.println("busy, wait for the current item to finish");
+    return;
+  }
 
-  Serial.println();
-  Serial.println("METAL SENSOR:");
+  int errors = geterrors();
 
-  Serial.println(metalDetected ? "Metal Detected" : "No Metal Detected");
+  if (errors != 0) {
 
-  Serial.println();
-  Serial.println("MOISTURE SENSOR:");
+    Serial.println("cannot start, fix these errors first:");
 
-  Serial.print("Raw Value: ");
-  Serial.println(moistureRawValue);
+    printerrorlist(errors);
 
-  Serial.print("Moisture Percentage: ");
-  Serial.print(moisturePercentage);
+    return;
+  }
+
+  if (demomode) {
+
+    currentdemoweight = demoweights[demostage];
+
+    demoreadingindex = 0;
+
+    Serial.println();
+
+    Serial.print("Demo stage ");
+    Serial.print(demostage + 1);
+    Serial.print(": ");
+    Serial.println(demoproductnames[demostage]);
+
+    Serial.print("Reference weight: ");
+    Serial.print(currentdemoweight, 1);
+    Serial.println(" g");
+  }
+
+  metalcount = 0;
+  metaltotal = 0;
+
+  moisturesum = 0;
+  moisturecount = 0;
+
+  weightsum = 0.0;
+  weightcount = 0;
+
+  weightmin = 100000.0;
+  weightmax = 0.0;
+
+  commandreceived = 0;
+
+  Serial.println("measuring started, blue led");
+
+  changestate(statemeasuring);
+}
+
+// ================= FINISH MEASUREMENT =================
+
+void finishmeasuring() {
+
+  if (weightcount == 0 ||
+      moisturecount == 0) {
+
+    Serial.println("ERROR: no readings collected during the measuring window");
+
+    changestate(stateidle);
+    return;
+  }
+
+  float averagedweight = weightsum / weightcount;
+
+  sendweight = (int)round(averagedweight);
+
+  sendmetal = (metalcount * 2 > metaltotal) ? 1 : 0;
+
+  sendmoisture = moisturesum / moisturecount;
+
+  Serial.print("Weight: ");
+  Serial.print(averagedweight, 1);
+  Serial.println(" g");
+
+  Serial.print("Metal: ");
+  Serial.println(sendmetal ? "detected" : "none");
+
+  Serial.print("Moisture: ");
+  Serial.print(sendmoisture);
   Serial.println("%");
 
-  Serial.println();
-  Serial.println("LOAD CELL (HX711):");
+  if (averagedweight < minweight) {
 
-  if (!hx711Ready) {
+    Serial.println("nothing on the tray");
 
-    Serial.println("Status: Unavailable");
-  }
-
-  else if (!weightCalibrated) {
-
-    Serial.println("Status: Not calibrated");
-  }
-
-  else {
-
-    Serial.println("Status: Working");
-
-    Serial.print("Weight: ");
-    Serial.print(weightGrams);
-    Serial.println(" grams");
-  }
-
-  Serial.println();
-  Serial.println("SYSTEM STATUS:");
-
-  Serial.print("Measurement: ");
-  Serial.println(measuring ? "ACTIVE" : "INACTIVE");
-
-  Serial.print("Sorting Request: ");
-  Serial.println(sortingRequest ? "ACTIVE" : "INACTIVE");
-
-  Serial.print("I2C Communication: ");
-  Serial.println(i2cFault ? "ERROR" : "CONNECTED");
-
-  Serial.println("=============================================");
-}
-
-
-// ==================================================
-// BUTTON OPERATIONS
-// ==================================================
-
-void startMeasurement() {
-
-  measuring = true;
-  sortingRequest = false;
-
-  commandReceived = false;
-  sortingLedActive = false;
-
-  sortingTimeoutFault = false;
-
-  Serial.println("Measurement started.");
-  Serial.println("BLUE LED ON.");
-}
-
-
-void requestSorting() {
-
-  if (!measuring) {
-
-    Serial.println("Press START before requesting sorting.");
-
+    changestate(stateidle);
     return;
   }
 
-  measuring = false;
+  if (weightmax > maximumweight) {
 
-  sortingRequest = true;
-  commandReceived = false;
+    Serial.println("ERROR: overload, manual check");
 
-  sortingRequestTime = millis();
-
-  Serial.println("Sorting requested.");
-  Serial.println("GREEN LED ON.");
-  Serial.println("Waiting for Raspberry Pi decision.");
-}
-
-
-// ==================================================
-// BUTTON DEBOUNCING
-// ==================================================
-
-void checkButtons() {
-
-  // START BUTTON
-
-  bool startReading = digitalRead(startButtonPin);
-
-  if (startReading != lastStartReading) {
-
-    lastStartDebounceTime = millis();
-
-    lastStartReading = startReading;
-  }
-
-  if (millis() - lastStartDebounceTime >= debounceDelay) {
-
-    if (startReading != stableStartButton) {
-
-      stableStartButton = startReading;
-
-      if (stableStartButton == LOW) {
-
-        startMeasurement();
-      }
-    }
-  }
-
-  // SORTING BUTTON
-
-  bool sortingReading = digitalRead(sortingButtonPin);
-
-  if (sortingReading != lastSortingReading) {
-
-    lastSortingDebounceTime = millis();
-
-    lastSortingReading = sortingReading;
-  }
-
-  if (millis() - lastSortingDebounceTime >= debounceDelay) {
-
-    if (sortingReading != stableSortingButton) {
-
-      stableSortingButton = sortingReading;
-
-      if (stableSortingButton == LOW) {
-
-        requestSorting();
-      }
-    }
-  }
-}
-
-
-// ==================================================
-// I2C RECEIVE CALLBACK
-// ==================================================
-
-void receiveCommand(int numberOfBytes) {
-
-  if (numberOfBytes != 3) {
-
-    while (Wire.available()) {
-      Wire.read();
-    }
-
+    changestate(statemanual);
     return;
   }
 
-  byte header = Wire.read();
-  byte command = Wire.read();
-  byte confirmation = Wire.read();
+  if (weightmax - weightmin > stabilitylimit) {
+
+    Serial.println("weight not stable, manual check");
+
+    changestate(statemanual);
+    return;
+  }
+
+  commandreceived = 0;
+
+  changestate(statewaiting);
+
+  Serial.println("waiting for pi decision");
+}
+
+// ================= RASPBERRY PI DECISION =================
+
+void checkdecision() {
+
+  if (state != statewaiting) return;
+
+  if (commandreceived) {
+
+    int command = receivedcommand;
+
+    commandreceived = 0;
+
+    if (command == 1) {
+
+      Serial.println("recyclable, opening recyclable flap");
+
+      recyclableservo.write(recyclableopenangle);
+
+      flapsopen = 1;
+
+      changestate(statesorting);
+
+    } else if (command == 2) {
+
+      Serial.println("organic, both flaps stay closed");
+
+      flapsopen = 0;
+
+      changestate(statesorting);
+
+    } else if (command == 3) {
+
+      Serial.println("rejected, opening rejected flap");
+
+      rejectedservo.write(rejectedopenangle);
+
+      flapsopen = 1;
+
+      changestate(statesorting);
+
+    } else {
+
+      Serial.println("pi is unsure, manual check");
+
+      changestate(statemanual);
+    }
+
+  } else if (millis() - statestart > decisiontimeout) {
+
+    Serial.println("ERROR: sorting decision timed out, manual check");
+
+    changestate(statemanual);
+  }
+}
+
+// ================= SORTING PROCESS =================
+
+void updatesorting() {
+
+  if (state != statesorting) return;
+
+  if (flapsopen &&
+      millis() - statestart >= flaptime) {
+
+    closeflaps();
+  }
+
+  if (millis() - statestart >= flaptime + exitwait) {
+
+    if (demomode) {
+
+      Serial.println("item sorting cycle completed");
+
+      weightnow = 0.0;
+      sendweight = 0;
+
+      demostage++;
+
+      if (demostage >= demoweightcount) {
+
+        Serial.println("All four demonstration stages completed.");
+        Serial.println("Sequence restarting from the first item.");
+
+        demostage = 0;
+
+      } else {
+
+        Serial.print("Next demo stage: ");
+        Serial.print(demostage + 1);
+        Serial.print(" - ");
+        Serial.println(demoproductnames[demostage]);
+
+        Serial.print("Next reference weight: ");
+        Serial.print(demoweights[demostage], 1);
+        Serial.println(" g");
+      }
+
+      changestate(stateidle);
+
+    } else if (verifyexit &&
+               weightnow >= minweight) {
+
+      Serial.println("ERROR: item is still on the tray after sorting, manual check");
+
+      changestate(statemanual);
+
+    } else {
+
+      Serial.println("sorted ok");
+
+      changestate(stateidle);
+    }
+  }
+}
+
+// ================= MANUAL STATE =================
+
+void updatemanual() {
+
+  if (state != statemanual) return;
+
+  if (weightnow < minweight) {
+
+    if (clearstart == 0) {
+      clearstart = millis();
+    }
+
+    if (millis() - clearstart >= clearholdtime) {
+
+      Serial.println("tray cleared, back to idle");
+
+      changestate(stateidle);
+    }
+
+  } else {
+
+    clearstart = 0;
+  }
+}
+
+// ================= START BUTTON =================
+
+void checkbutton() {
+
+  int reading = digitalRead(startbuttonpin);
+
+  if (reading != lastreading) {
+
+    lastdebounce = millis();
+
+    lastreading = reading;
+  }
+
+  if (millis() - lastdebounce >= debouncedelay &&
+      reading != stablebutton) {
+
+    stablebutton = reading;
+
+    if (stablebutton == LOW) {
+      startmeasuring();
+    }
+  }
+}
+
+// ================= SERIAL INPUT =================
+
+void checkserial() {
+
+  while (Serial.available()) {
+
+    char input = Serial.read();
+
+    if (input == 'c' || input == 'C') {
+
+      if (demomode) {
+
+        Serial.println("Calibration is bypassed in demonstration mode.");
+
+      } else if (state == stateidle ||
+                 state == statemanual) {
+
+        changestate(stateidle);
+
+        closeflaps();
+
+        calibratescale();
+
+      } else {
+
+        Serial.println("wait until the current sort is finished");
+      }
+
+    } else if (input == 't' || input == 'T') {
+
+      if (demomode) {
+
+        Serial.println("Tare is not required in demonstration mode.");
+
+      } else if (state == stateidle) {
+
+        scale.tare(10);
+
+        Serial.println("tared");
+      }
+
+    } else if (input >= '0' &&
+               input <= '3' &&
+               state == statewaiting) {
+
+      receivedcommand = input - '0';
+
+      commandreceived = 1;
+
+      Serial.println("serial sorting command received");
+    }
+  }
+}
+
+// ================= SYSTEM STATUS =================
+
+void displaystatus() {
+
+  if (millis() - lastdisplay < displayinterval) return;
+
+  lastdisplay = millis();
+
+  Serial.println();
+  Serial.println("ECOTRACE READINGS");
+
+  Serial.print("state: ");
+  Serial.println(statenames[state]);
+
+  if (demomode && state != stateidle) {
+
+    Serial.print("demo product: ");
+    Serial.println(demoproductnames[demostage]);
+
+  }
+
+  Serial.print("metal: ");
+  Serial.println(metalnow ? "detected" : "none");
+
+  Serial.print("moisture: ");
+  Serial.print(moisturenow);
+  Serial.print("% (raw ");
+  Serial.print(moistureraw);
+  Serial.println(")");
+
+  Serial.print("weight: ");
+  Serial.print(weightnow, 1);
+  Serial.println(" g");
+
+  Serial.print("raspberry pi: ");
+  Serial.println(blefault() ? "RPI disconnected" : "RPI connected");
+
+  int errors = geterrors();
+
+  if (errors == 0) {
+
+    Serial.println("errors: none");
+
+  } else {
+
+    Serial.println("errors:");
+
+    printerrorlist(errors);
+  }
+
+  Serial.println();
+}
+
+// ================= BLE COMMUNICATION =================
+
+void receiveblecommand() {
+
+  if (!commandCharacteristic.written()) return;
+
+  byte data[3];
+
+  int received = commandCharacteristic.readValue(
+    data,
+    sizeof(data)
+  );
+
+  if (received != 3) return;
+
+  byte header = data[0];
+  byte command = data[1];
+  byte confirmation = data[2];
 
   if (header != 0xBB ||
       command != confirmation ||
@@ -765,322 +1019,191 @@ void receiveCommand(int numberOfBytes) {
     return;
   }
 
-  receivedCommand = command;
-  commandReceived = true;
+  receivedcommand = command;
+  commandreceived = 1;
 }
 
+void sendstatus() {
 
-// ==================================================
-// I2C SEND CALLBACK
-// ==================================================
+  byte packet[9];
 
-void sendStatus() {
+  packet[0] = 0xAA;
 
-  lastI2CRequest = millis();
+  packet[1] = sendmetal;
 
-  statusPacket[0] = 0xAA;
+  packet[2] = highByte(sendweight);
+  packet[3] = lowByte(sendweight);
 
-  statusPacket[1] = metalDetected;
-
-  statusPacket[2] = highByte(weightGrams);
-  statusPacket[3] = lowByte(weightGrams);
-
-  statusPacket[4] = highByte(moisturePercentage);
-  statusPacket[5] = lowByte(moisturePercentage);
+  packet[4] = highByte(sendmoisture);
+  packet[5] = lowByte(sendmoisture);
 
   byte flags = 0;
 
-  if (measuring) flags |= 1;
-  if (sortingRequest) flags |= 128;
+  if (state == statemeasuring) {
+    flags |= 1;
+  }
 
-  statusPacket[6] = flags;
+  if (state == statewaiting) {
+    flags |= 128;
+  }
 
-  statusPacket[7] = 0;
+  packet[6] = flags;
+
+  packet[7] = 0;
 
   byte checksum = 0;
 
   for (int i = 1; i <= 7; i++) {
-    checksum += statusPacket[i];
+    checksum += packet[i];
   }
 
-  statusPacket[8] = checksum;
+  packet[8] = checksum;
 
-  Wire.write(statusPacket, 9);
+  statusCharacteristic.writeValue(packet, sizeof(packet));
 }
 
-
-// ==================================================
-// SERVO OPERATIONS
-// ==================================================
-
-void openRecyclable() {
-
-  // Open recyclable servo.
-  // Keep rejected servo closed.
-
-  recyclableServo.write(recyclableOpenAngle);
-  rejectedServo.write(rejectedClosedAngle);
-
-  servoMoving = true;
-
-  servoStartTime = millis();
-
-  Serial.println("Recyclable servo opened.");
-  Serial.print("Recyclable servo angle: ");
-  Serial.println(recyclableOpenAngle);
-}
-
-
-void openRejected() {
-
-  // Open rejected servo.
-  // Keep recyclable servo closed.
-
-  recyclableServo.write(recyclableClosedAngle);
-  rejectedServo.write(rejectedOpenAngle);
-
-  servoMoving = true;
-
-  servoStartTime = millis();
-
-  Serial.println("Rejected servo opened.");
-  Serial.print("Rejected servo angle: ");
-  Serial.println(rejectedOpenAngle);
-}
-
-
-void closeBothServos() {
-
-  recyclableServo.write(recyclableClosedAngle);
-  rejectedServo.write(rejectedClosedAngle);
-
-  servoMoving = false;
-
-  Serial.println("Both servos closed.");
-}
-
-
-// ==================================================
-// PROCESS RASPBERRY PI COMMAND
-// ==================================================
-
-void processCommand() {
-
-  if (!sortingRequest || !commandReceived) {
-    return;
-  }
-
-  sortingTimeoutFault = false;
-
-  if (receivedCommand == 1) {
-
-    Serial.println("Recyclable waste detected.");
-
-    openRecyclable();
-  }
-
-  else if (receivedCommand == 2) {
-
-    Serial.println("Organic waste detected.");
-
-    closeBothServos();
-  }
-
-  else if (receivedCommand == 3) {
-
-    Serial.println("Rejected waste detected.");
-
-    openRejected();
-  }
-
-  else {
-
-    Serial.println("HOLD command received.");
-
-    closeBothServos();
-  }
-
-  // Green LED remains ON for 1.2 seconds
-  // for every sorting decision.
-
-  sortingLedActive = true;
-  sortingLedStartTime = millis();
-
-  sortingRequest = false;
-  commandReceived = false;
-}
-
-
-// ==================================================
-// AUTOMATIC SERVO CLOSING
-// ==================================================
-
-void updateServo() {
-
-  if (servoMoving &&
-      millis() - servoStartTime >= servoTime) {
-
-    closeBothServos();
-
-    Serial.println("Servo returned to closed position.");
-  }
-}
-
-
-// ==================================================
-// COMMUNICATION TIMEOUT
-// ==================================================
-
-void checkCommunication() {
-
-  if (millis() - lastI2CRequest > i2cTimeout) {
-
-    i2cFault = true;
-  }
-
-  else {
-
-    i2cFault = false;
-  }
-
-  if (sortingRequest &&
-      millis() - sortingRequestTime >= sortingTimeout) {
-
-    sortingTimeoutFault = true;
-  }
-}
-
-
-// ==================================================
-// SERIAL CALIBRATION COMMAND
-// ==================================================
-
-void checkSerial() {
-
-  if (Serial.available()) {
-
-    char input = Serial.read();
-
-    if (input == 'C' || input == 'c') {
-
-      if (servoMoving) {
-
-        Serial.println("Cannot calibrate while servo is moving.");
-
-        return;
-      }
-
-      measuring = false;
-      sortingRequest = false;
-      commandReceived = false;
-      sortingLedActive = false;
-
-      closeBothServos();
-
-      calibrateScale();
-    }
-  }
-}
-
-
-// ==================================================
-// SETUP
-// ==================================================
+// ================= SETUP =================
 
 void setup() {
 
   Serial.begin(9600);
 
-  pinMode(metalPin, INPUT_PULLUP);
+  pinMode(metalpin, INPUT_PULLUP);
 
-  pinMode(startButtonPin, INPUT_PULLUP);
-  pinMode(sortingButtonPin, INPUT_PULLUP);
+  pinMode(startbuttonpin, INPUT_PULLUP);
 
-  pinMode(redPin, OUTPUT);
-  pinMode(greenPin, OUTPUT);
-  pinMode(bluePin, OUTPUT);
+  pinMode(redpin, OUTPUT);
+  pinMode(greenpin, OUTPUT);
+  pinMode(bluepin, OUTPUT);
 
-  // All LEDs OFF at startup.
-  // Common-anode RGB LED.
+  setled(0, 0, 0);
 
-  digitalWrite(redPin, HIGH);
-  digitalWrite(greenPin, HIGH);
-  digitalWrite(bluePin, HIGH);
+  analogReadResolution(12);
 
-  recyclableServo.attach(recyclableServoPin);
-  rejectedServo.attach(rejectedServoPin);
+  recyclableservo.attach(recyclableservopin);
 
-  closeBothServos();
+  rejectedservo.attach(rejectedservopin);
+
+  closeflaps();
 
   delay(500);
 
-  scale.begin(hx711DT, hx711SCK);
+  scale.begin(hx711dt, hx711sck);
 
-  Wire.begin(arduinoAddress);
+  // Start Bluetooth Low Energy
 
-  Wire.onReceive(receiveCommand);
-  Wire.onRequest(sendStatus);
+  if (!BLE.begin()) {
 
-  lastI2CRequest = millis();
+    Serial.println("BLE initialization failed");
+
+    while (1) {
+      delay(1000);
+    }
+  }
+
+  BLE.setLocalName("EcoTrace");
+
+  ecotraceService.addCharacteristic(commandCharacteristic);
+  ecotraceService.addCharacteristic(statusCharacteristic);
+
+  BLE.setAdvertisedService(ecotraceService);
+
+  BLE.addService(ecotraceService);
+
+  BLE.advertise();
+
+  lastblecontact = millis();
+  lastbleupdate = 0;
+
+  lasthxready = millis();
 
   Serial.println();
-  Serial.println("================================");
   Serial.println("ECOTRACE ARDUINO STARTED");
-  Serial.println("================================");
 
-  Serial.println("Type C to calibrate the load cell.");
+  Serial.println("BLE device name: EcoTrace");
+  Serial.println("BLE advertising started");
 
-  if (scale.wait_ready_timeout(1000)) {
+  if (demomode) {
 
-    loadCalibration();
+    hx711ok = 1;
+    weightcalibrated = 1;
+
+    Serial.println("--------------------------------");
+    Serial.println("VIDEO DEMONSTRATION MODE ACTIVE");
+    Serial.println("Weight input uses reference values.");
+    Serial.println("Stage 1: Product 1 - 15.0 g");
+    Serial.println("Stage 2: Product 2 - 165.0 g");
+    Serial.println("Stage 3: Organic product - 163.0 g");
+    Serial.println("Stage 4: Recyclable product - 10.0 g");
+    Serial.println("HX711 input is bypassed.");
+    Serial.println("--------------------------------");
+
+  } else if (scale.wait_ready_timeout(1000)) {
+
+    loadcalibration();
+
+  } else {
+
+    Serial.println("hx711 not responding, load cell disabled");
   }
 
-  else {
-
-    weightCalibrated = false;
-
-    Serial.println("HX711 unavailable. Load cell reading disabled.");
-  }
-
-  updateLED();
-
-  reportErrors();
+  Serial.println("Press the START button to begin.");
+  Serial.println("0/1/2/3 = serial sorting command while waiting");
 }
 
-
-// ==================================================
-// MAIN LOOP
-// ==================================================
+// ================= MAIN LOOP =================
 
 void loop() {
 
-  checkButtons();
+  BLE.poll();
 
-  if (millis() - lastSensorRead >= sensorInterval) {
+  BLEDevice central = BLE.central();
 
-    lastSensorRead = millis();
+  if (central) {
 
-    readSensors();
+    blewasconnected = 1;
+
+    lastblecontact = millis();
+
+    receiveblecommand();
+
+    if (millis() - lastbleupdate >= bleinterval) {
+
+      lastbleupdate = millis();
+
+      sendstatus();
+    }
+
+  } else if (blewasconnected) {
+
+    blewasconnected = 0;
+
+    BLE.advertise();
+
+    Serial.println("BLE central disconnected, advertising again");
   }
 
-  if (millis() - lastDisplayTime >= displayInterval) {
+  checkbutton();
 
-    lastDisplayTime = millis();
+  readsensors();
 
-    displaySensorReadings();
+  if (state == statemeasuring &&
+      millis() - statestart >= measuretime) {
+
+    finishmeasuring();
   }
 
-  processCommand();
+  checkdecision();
 
-  updateServo();
+  updatesorting();
 
-  checkCommunication();
+  updatemanual();
 
-  checkSerial();
+  checkserial();
 
-  updateLED();
+  reporterrors();
 
-  displayLEDStatus();
+  updateled();
 
-  reportErrors();
+  displaystatus();
 }
